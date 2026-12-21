@@ -1,0 +1,55 @@
+name: Build, publish and verify
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+env:
+  IMAGE: ghcr.io/coolsrping/tione-cos-smoke:v1
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and test
+        run: |
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE" .
+          docker run --rm "$IMAGE" bash -ec 'command -v python3 bash sshd mount unshare timeout base64; test -x /usr/sbin/sshd'
+          docker run --rm "$IMAGE"
+          if docker run --rm "$IMAGE" python3 /opt/smoke.py --input /missing-input; then
+            exit 1
+          fi
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+          docker logout ghcr.io
+  verify:
+    needs: publish
+    permissions:
+      packages: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Pull on a second runner
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker pull "$IMAGE"
+          docker logout ghcr.io
+          docker image inspect "$IMAGE" --format '{{.Os}}/{{.Architecture}} {{.Size}} {{index .RepoDigests 0}}'
+          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
+      - name: Verify read-only mount and training output
+        run: |
+          mkdir input output
+          echo synthetic >input/example
+          docker run --rm -v "$PWD/input:/data:ro" -v "$PWD/output:/opt/ml/output" "$IMAGE" python3 /opt/smoke.py --input /data --output /opt/ml/output
+          python3 -c 'import json,glob; m=json.load(open(glob.glob("output/smoke-*.json")[0])); assert m["steps"]==100 and m["final_mse"] < 1e-12; print(m)'
