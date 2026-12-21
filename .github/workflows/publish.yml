@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - name: Build and test
         run: |
-          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE" .
+          docker build --provenance=false --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE" .
           docker run --rm "$IMAGE" bash -ec 'command -v python3 bash sshd mount unshare timeout base64; test -x /usr/sbin/sshd'
           docker run --rm "$IMAGE"
           if docker run --rm "$IMAGE" python3 /opt/smoke.py --input /missing-input; then
@@ -29,7 +29,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker push "$IMAGE"
+          docker push --platform linux/amd64 "$IMAGE"
           docker logout ghcr.io
   verify:
     needs: publish
